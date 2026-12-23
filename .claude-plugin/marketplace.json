@@ -1,0 +1,12 @@
+{
+  "name": "mbieyasid-uc-tools",
+  "description": "Cisco UC and contact center tools for collaboration engineers",
+  "owner": { "name": "Yasid", "url": "https://github.com/mbieyasid" },
+  "plugins": [
+    {
+      "name": "uc-collab-trace-analyzer",
+      "source": "./",
+      "description": "SIP trace analysis for Cisco UC/CC: ladders with failure points highlighted, CUCM SDL, CUBE, pcap, FCSDK, and root cause with raw log evidence."
+    }
+  ]
+}

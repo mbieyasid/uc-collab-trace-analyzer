@@ -1,0 +1,10 @@
+{
+  "name": "uc-collab-trace-analyzer",
+  "displayName": "UC Collab Trace Analyzer",
+  "version": "1.0.0",
+  "description": "Analyze SIP/SDP/RTP traces for Cisco UC and contact center (pcap, CUBE debug ccsip, CUCM SDL, FCSDK gateway, VVB/CVP logs): SIP ladders with failure points highlighted, call-leg correlation, and root cause with raw log evidence.",
+  "author": { "name": "Yasid", "url": "https://github.com/mbieyasid" },
+  "homepage": "https://github.com/mbieyasid/uc-collab-trace-analyzer",
+  "repository": "https://github.com/mbieyasid/uc-collab-trace-analyzer",
+  "keywords": ["sip", "cisco", "cucm", "cube", "voip", "contact-center", "wireshark"]
+}
