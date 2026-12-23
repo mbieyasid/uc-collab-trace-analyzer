@@ -2,6 +2,12 @@
 
 A Claude skill and a standalone Python tool for Cisco UC and contact center engineers. It reads SIP traces, draws SIP ladders that highlight where a call failed, links call legs end to end, and helps find the root cause of voice and video problems.
 
+[![Demo: Claude finds why a call drops after 32 seconds. The 200 OK never gets an ACK, and the finding quotes the raw log line.](docs/demo.gif)](docs/demo.mp4?raw=true)
+
+*Click the preview to download the full video with sound (31 s, 1.2 MB). The call shown is synthetic.*
+
+A ladder made by the tool:
+
 ![Example ladder: 200 OK never ACKed, BYE after 32 s](examples/ladder_ack_timeout.png)
 
 ## What it reads
