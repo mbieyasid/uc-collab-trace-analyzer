@@ -52,9 +52,67 @@ A Claude skill and a standalone Python tool for Cisco UC and contact center engi
 - BFCP content sharing
 - One-way RTP
 
+## Install
+
+The skill follows the open [Agent Skills](https://agentskills.io) format: a folder named `uc-collab-trace-analyzer` with `SKILL.md` inside. The script is embedded in `SKILL.md`, and `scripts/sip_trace.py` is a copy of it.
+
+### Claude (claude.ai web and desktop)
+
+You need "Code execution and file creation" turned on (Settings › Capabilities), because the skill runs Python.
+
+1. Download `uc-collab-trace-analyzer.zip` from the [latest release](../../releases/latest), or build it yourself:
+   ```bash
+   git clone https://github.com/mbieyasid/uc-collab-trace-analyzer
+   mkdir -p /tmp/pkg/uc-collab-trace-analyzer
+   cp uc-collab-trace-analyzer/SKILL.md /tmp/pkg/uc-collab-trace-analyzer/
+   cp -r uc-collab-trace-analyzer/scripts /tmp/pkg/uc-collab-trace-analyzer/
+   (cd /tmp/pkg && zip -r uc-collab-trace-analyzer.zip uc-collab-trace-analyzer)
+   ```
+   Don't use GitHub's "Download ZIP" button. It names the folder `uc-collab-trace-analyzer-main` and includes the examples, but the upload expects one folder named after the skill with `SKILL.md` directly inside.
+2. Go to **claude.ai/plugins** (in older layouts: **Customize › Skills**), then **Add › Upload plugin**, and choose the ZIP.
+3. Make sure the skill is enabled. Then give Claude a trace and describe the problem, or type `/` and pick `uc-collab-trace-analyzer`.
+
+Team and Enterprise organizations may need an owner to allow uploading plugins and skills. See [Claude's skills guide](https://claude.com/docs/skills/how-to).
+
+### Claude Code
+
+```bash
+git clone https://github.com/mbieyasid/uc-collab-trace-analyzer ~/.claude/skills/uc-collab-trace-analyzer
+```
+
+That installs it for you on this computer. To share it with a project instead, clone into `.claude/skills/uc-collab-trace-analyzer` in the project repository. Claude Code picks it up automatically, or you can ask for it by name.
+
+### ChatGPT and Codex (OpenAI)
+
+**Codex CLI and the Codex IDE extension:** put the folder in one of Codex's skill locations:
+
+```bash
+# for you, in every project
+git clone https://github.com/mbieyasid/uc-collab-trace-analyzer ~/.agents/skills/uc-collab-trace-analyzer
+# or only for one repository
+git clone https://github.com/mbieyasid/uc-collab-trace-analyzer <repo>/.agents/skills/uc-collab-trace-analyzer
+```
+
+Restart Codex if the skill doesn't show up. Then run `/skills`, or type `$uc-collab-trace-analyzer` in your prompt. Codex also picks the skill by itself when your task matches its description.
+
+**ChatGPT desktop app:** standalone skills appear under **Skills** in the sidebar. OpenAI's docs don't give a folder path for adding one by hand, so create it with the built-in creator:
+1. Type `@skill-creator` in a chat.
+2. Ask it to create a skill named `uc-collab-trace-analyzer`.
+3. Attach this repository's `SKILL.md` and ask it to use the file as-is.
+
+Then type `@` in a chat and pick the skill.
+
+**ChatGPT on the web and phone** run skills only when they come inside a ChatGPT plugin. This repository doesn't ship one.
+
+OpenAI's reference: [Build skills](https://learn.chatgpt.com/docs/build-skills).
+
+**Notes for ChatGPT and Codex:**
+- `SKILL.md` names a few Claude features: `AskUserQuestion`, and the Docs and Sheets artifact types. Other agents follow the fallback written next to each one: they ask in plain text, then make a `.docx` or `.xlsx` file.
+- In ChatGPT, the code sandbox may not be able to `pip install`. Text logs still work, because they need only the standard library. Without `dpkt`, pcap files can't be read. Without `cairosvg`, ladders come out as SVG only, with no PNG.
+
 ## Use as a Claude skill
 
-Copy `SKILL.md` into your skills, or upload this folder as a skill. When you give Claude a trace, the skill tells it to:
+When you give Claude a trace, the skill tells it to:
 1. Run the analyzer.
 2. Correlate across components: CUCM nodes, VVB/MIVR, CVP, FCSDK `traffic.log`, and recording.
 3. Check the findings itself against the raw messages.
