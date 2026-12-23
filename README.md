@@ -150,7 +150,7 @@ python3 skills/uc-collab-trace-analyzer/scripts/sip_trace.py <file...> -o trace_
 | `--name 10.1.1.1=CUCM` | Show a name instead of an IP in ladders (repeatable) |
 | `--match <ANI/DN/GUID>` | Keep only calls whose headers contain this text, plus their linked legs (repeatable) |
 | `--call <text>` | Keep only Call-IDs containing this text |
-| `--mask` | Mask phone numbers and IP octets in the report, for sharing outside the team |
+| `--mask` | Mask phone numbers (7+ digits) and one IPv4 octet in `report.md`, ladders and `calls.json`, for sharing outside the team |
 | `--all` | List OPTIONS/REGISTER dialogs one by one instead of a summary table |
 | `--max-img N` / `--no-img` | Limit or turn off ladder images (calls with failures are drawn first) |
 
@@ -173,4 +173,4 @@ Requirements: Python 3.9 or newer. `skills/uc-collab-trace-analyzer/scripts/sip_
 
 ## Privacy
 
-Traces from production systems contain phone numbers, IP addresses and sometimes customer names. Run with `--mask` before sharing a report. Don't commit real customer traces to this repository: the files in `examples/` are synthetic, using documentation IP ranges.
+Traces from production systems contain phone numbers, IP addresses and sometimes customer names. Run with `--mask` before sharing a report, then check it by hand: `--mask` doesn't hide names, hostnames, trunk names, short extensions, IPv6 addresses, file names or SRTP keys (`a=crypto`). Reports made with version 1.0.0 still show full IP addresses even with `--mask`, so make them again before sharing. Don't commit real customer traces to this repository: the files in `examples/` are synthetic, using documentation IP ranges.
