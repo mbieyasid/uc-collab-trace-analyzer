@@ -54,13 +54,13 @@ A Claude skill and a standalone Python tool for Cisco UC and contact center engi
 
 ## Install
 
-The skill follows the open [Agent Skills](https://agentskills.io) format: a folder named `uc-collab-trace-analyzer` with `SKILL.md` inside. The script is embedded in `SKILL.md`, and `scripts/sip_trace.py` is a copy of it.
+The skill follows the open [Agent Skills](https://agentskills.io) format: a folder named `uc-collab-trace-analyzer` with `SKILL.md` inside. The script is embedded in `SKILL.md`, and `scripts/sip_trace.py` is a copy of it. `dist/uc-collab-trace-analyzer.zip` is the same skill packed for upload; rebuild it whenever `SKILL.md` changes.
 
 ### Claude (claude.ai web and desktop)
 
 You need "Code execution and file creation" turned on (Settings › Capabilities), because the skill runs Python.
 
-1. Download `uc-collab-trace-analyzer.zip` from the [latest release](../../releases/latest), or build it yourself:
+1. Download [`dist/uc-collab-trace-analyzer.zip`](dist/uc-collab-trace-analyzer.zip) (open it on GitHub, then the download button), or build it yourself:
    ```bash
    git clone https://github.com/mbieyasid/uc-collab-trace-analyzer
    mkdir -p /tmp/pkg/uc-collab-trace-analyzer
