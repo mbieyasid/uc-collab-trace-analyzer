@@ -56,7 +56,7 @@ Gunakan skill ini untuk pekerjaan voice/video engineering: membaca Wireshark cap
      - **Setiap temuan wajib disertai log aslinya**, bukan parafrase.
      - **Masalah SIP wajib disertai ladder yang menyorot titik gagal** (merah = gagal, oranye = yang memutus atau retransmisi).
      - Temuan dari log non-SIP (VVB MIVR, FCSDK `traffic.log`, `SIPPingResult`, recording) dikutip baris aslinya dengan nama file dan nomor baris (`grep -n`).
-     - Kalau laporan akan dibagikan keluar tim, jalankan analyzer dengan `--mask` dan pastikan snippet yang dikutip juga sudah tersamarkan.
+     - Kalau laporan akan dibagikan keluar tim, jalankan analyzer dengan `--mask` (menyamarkan `report.md`, ladder, dan `calls.json`). `--mask` hanya menutup nomor 7 digit ke atas dan IPv4: nama orang, hostname, nama trunk, ekstensi pendek, IPv6, nama file, dan kunci SRTP (`a=crypto`) harus dicek dan disamarkan manual.
 6. **Privasi.** Data klien (bank, utility) sensitif. Jangan tulis nama nasabah yang muncul di log (misalnya hasil lookup CRM di URL CVP) ke laporan. Pakai `--mask` untuk apa pun yang akan dibagikan keluar, dan jangan menyalin nomor telepon atau IP publik pelanggan lengkap ke laporan bersama kecuali user minta.
 
 ## Checklist analisis
@@ -355,7 +355,7 @@ def read_text(path, local_name="LOCAL"):
     cucm_hdr = re.compile(r"(?i)(incoming|outgoing) sip (?:udp|tcp|tls) message (?:size \d+ )?(?:from|to) ([0-9a-fA-F.:]+?)(?: on port |:\[)(\d+)")
 
     def flush():
-        nonlocal cur
+        nonlocal cur, hdr_line
         if cur:
             m = parse_sip("\n".join(cur[2])) if cur[0] != "skip" else None
             if m:
@@ -366,6 +366,7 @@ def read_text(path, local_name="LOCAL"):
                 else:
                     m.update(src=local_name, dst=peer or "?")
                 msgs.append(m)
+                hdr_line = None                    # never quote it for the next message
         cur = None
 
     for lno, ln in enumerate(lines, 1):
@@ -405,10 +406,10 @@ def read_text(path, local_name="LOCAL"):
             continue
         if tsm and not is_start and (cur is None or not cur[2] or "ccsip" in ln.lower() or re.match(r"^\S*\s*\w{3}\s+\d+", ln)):
             last_ts = parse_ts(tsm.group(1))
+            if cur and cur[2]:
+                flush()                            # before hdr_line changes: it belongs to the finished message
             if not (cur and cur[0] != "skip" and not cur[2] and cur[1]):
                 hdr_line = ln.strip()[:300]
-            if cur and cur[2]:
-                flush()
             continue
         if is_start and cur and cur[2] and "" in cur[2] and any("sipfrag" in x.lower() for x in cur[2]):
             cur[2].append(st)                      # NOTIFY message/sipfrag body, not a new message
@@ -551,6 +552,19 @@ def group_calls(msgs):
                 links.setdefault(c, set()).update(cids - {c})
     return calls, links
 
+def unacked_2xx(ms):
+    """[(index, message)] of INVITE 2xx that never got an ACK. Resends of the same answer count once."""
+    out, seen = [], set()
+    for i, m in enumerate(ms):
+        if not (m["code"] and 200 <= m["code"] < 300 and m["cseq_method"] == "INVITE"):
+            continue
+        key = (m["src"], m["dst"], m["code"], m["cseq_num"], h1(m, "to"))
+        if key in seen or any(x["method"] == "ACK" and x["cseq_num"] == m["cseq_num"] for x in ms):
+            continue
+        seen.add(key)
+        out.append((i, m))
+    return out
+
 def analyse_call(cid, ms, rtp):
     f = []   # (severity, text)
     inv = [m for m in ms if m["method"] == "INVITE"]
@@ -566,7 +580,7 @@ def analyse_call(cid, ms, rtp):
         if n > 1 and isinstance(k[2], int) and k[2] < 200:
             f.append(("INFO", f"{n}x {k[2]} provisional for CSeq {k[3]} {k[4]} from {k[0]} (duplicate 1xx, usually harmless)."))
         elif n > 1:
-            f.append(("WARN", f"{n}x retransmission of {k[2]} (CSeq {k[3]} {k[4]}) {k[0]} -> {k[1]}: "
+            f.append(("WARN", f"{n - 1}x retransmission of {k[2]} (CSeq {k[3]} {k[4]}) {k[0]} -> {k[1]}: "
                               "peer is not receiving or not answering (routing, firewall/ALG, UDP fragmentation, TCP/TLS mismatch)."))
     # error responses + Reason
     for m in ms:
@@ -586,16 +600,14 @@ def analyse_call(cid, ms, rtp):
             if q:
                 f.append(("INFO", f"BYE from {m['src']} with Q.850 cause {q.group(1)} = {Q850.get(int(q.group(1)), '?')}"))
     # 200 OK without ACK / 32s drop
-    for ok in [m for m in finals if m["code"] and 200 <= m["code"] < 300]:
-        acks = [m for m in ms if m["method"] == "ACK" and m["cseq_num"] == ok["cseq_num"]]
-        if not acks:
-            byes = [m for m in ms if m["method"] == "BYE"]
-            extra = ""
-            if byes and ok["ts"] is not None and byes[0]["ts"] is not None:
-                dt = byes[0]["ts"] - ok["ts"]
-                extra = f" BYE follows {dt:.1f}s later" + (" (~T1x64 = 32s ACK timeout)" if 28 <= dt <= 36 else "")
-            f.append(("ERR", f"200 OK (CSeq {ok['cseq_num']}) from {ok['src']} never ACKed in this trace.{extra} "
-                             "Check Contact/Record-Route reachability, NAT, and whether ACK is routed to the right hop."))
+    for _, ok in unacked_2xx(ms):
+        byes = [m for m in ms if m["method"] == "BYE"]
+        extra = ""
+        if byes and ok["ts"] is not None and byes[0]["ts"] is not None:
+            dt = byes[0]["ts"] - ok["ts"]
+            extra = f" BYE follows {dt:.1f}s later" + (" (~T1x64 = 32s ACK timeout)" if 28 <= dt <= 36 else "")
+        f.append(("ERR", f"200 OK (CSeq {ok['cseq_num']}) from {ok['src']} never ACKed in this trace.{extra} "
+                         "Check Contact/Record-Route reachability, NAT, and whether ACK is routed to the right hop."))
     # glare / 488 hints
     if any(m["code"] == 491 for m in ms):
         f.append(("WARN", "491 Request Pending: re-INVITE glare (both sides re-INVITE at once), common with hold/resume or MTP/transcoder insertion."))
@@ -729,10 +741,8 @@ def failure_marks(ms):
             for md in m["sdp"]["media"]:
                 if md["c"] and is_private(md["c"]) and not is_private(sig_ip) and re.match(r"[\d.]+$", sig_ip):
                     add(i, "red", f"SDP c={md['c']} private behind public {sig_ip} (NAT)")
-    for i, m in enumerate(ms):
-        if m["code"] and 200 <= m["code"] < 300 and m["cseq_method"] == "INVITE":
-            if not any(x["method"] == "ACK" and x["cseq_num"] == m["cseq_num"] for x in ms):
-                add(i, "red", "200 OK never ACKed")
+    for i, _ in unacked_2xx(ms):
+        add(i, "red", "200 OK never ACKed")
     # offer/answer codec or SRTP mismatch on consecutive SDPs from different sides
     sdps = [(i, m) for i, m in enumerate(ms) if m["sdp"]]
     for (ia, a), (ib, b) in zip(sdps, sdps[1:]):
@@ -772,7 +782,7 @@ def mermaid(ms, names, mask, marks=None):
     for e in parts:
         nm = names.get(e, names.get(e.rsplit(":", 1)[0]))
         lbl = f"{nm} ({e})" if nm and nm != e else e
-        out.append(f"    participant {alias[e]} as {mlabel(mask_ip(lbl) if mask else lbl)}")
+        out.append(f"    participant {alias[e]} as {mlabel(mask_text(lbl) if mask else lbl)}")
     t0 = ms[0]["ts"]
     for m in ms:
         lab = m["method"] if m["method"] else f"{m['code']} {m['reason']}"
@@ -788,7 +798,7 @@ def mermaid(ms, names, mask, marks=None):
             color = {"red": "rgb(255,205,205)", "orange": "rgb(255,230,190)"}.get(sev, "rgb(210,230,255)")
             a, b = alias[m["src"]], alias[m["dst"]]
             span = a if a == b else f"{a},{b}"
-            note = mlabel(("FAIL - " if sev == "red" else "NOTE - ") + (mask_num(txt) if mask else txt))
+            note = mlabel(("FAIL - " if sev == "red" else "NOTE - ") + (mask_text(txt) if mask else txt))
             out += [f"    rect {color}", "  " + line, f"      Note over {span}: {note}", "    end"]
         else:
             out.append(line)
@@ -816,7 +826,7 @@ def svg_ladder(ms, names, mask, marks, title=""):
          f'<text x="{left}" y="24" font-size="15" font-weight="bold" fill="#111">{_esc(title)}</text>']
     for e in parts:
         lbl = names.get(e, names.get(e.rsplit(":", 1)[0]))
-        sub = mask_ip(e) if mask else e
+        sub = mask_text(e) if mask else e
         o.append(f'<rect x="{x[e]-95}" y="34" width="190" height="34" rx="4" fill="#eef2f7" stroke="#8a9bb0"/>')
         if lbl:
             o.append(f'<text x="{x[e]}" y="49" font-size="12" font-weight="bold" text-anchor="middle" fill="#111">{_esc(lbl[:28])}</text>')
@@ -833,7 +843,7 @@ def svg_ladder(ms, names, mask, marks, title=""):
             fill = {"red": "#ffd6d6", "orange": "#ffe8c7"}.get(mk[0], "#dceaff")
             col, mid = ({"red": "#c62828", "orange": "#e65100"}.get(mk[0], "#1565c0"), {"red": "ar", "orange": "ao"}.get(mk[0], "a"))
             o.append(f'<rect x="0" y="{y-22}" width="{W}" height="{rowh}" fill="{fill}"/>')
-            note = ("FAIL: " if mk[0] == "red" else "NOTE: ") + (mask_num(mk[1]) if mask else mk[1])
+            note = ("FAIL: " if mk[0] == "red" else "NOTE: ") + (mask_text(mk[1]) if mask else mk[1])
             wrapped = textwrap.wrap(note, 68)
             if len(wrapped) > 2:
                 wrapped = wrapped[:2]
@@ -866,7 +876,22 @@ def mask_num(s):
     return re.sub(r"(\+?\d{3,})(\d{4})", lambda m: "x" * len(m.group(1)) + m.group(2), s)
 
 def mask_ip(s):
-    return re.sub(r"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.(\d{1,3})\b", r"\1.\2.x.\3", s)
+    return re.sub(r"(?<!\d)(\d{1,3})\.(\d{1,3})\.\d{1,3}\.(\d{1,3})(?!\d)", r"\1.\2.x.\3", s)
+
+def mask_text(s):
+    return mask_ip(mask_num(s))
+
+def mask_deep(v, key=None):
+    """Mask every string in a JSON-like value; log_ref and image names stay usable."""
+    if key in ("log_ref", "ladder", "ladder_images"):
+        return v
+    if isinstance(v, str):
+        return mask_text(v)
+    if isinstance(v, dict):
+        return {k: mask_deep(x, k) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [mask_deep(x) for x in v]
+    return v
 
 def summary_row(cid, ms, mask):
     inv = next((m for m in ms if m["method"] == "INVITE"), ms[0])
@@ -879,14 +904,14 @@ def summary_row(cid, ms, mask):
     final = next((m for m in ms if m["code"] and m["code"] >= 200 and m["cseq_method"] == (inv["method"] or meth0)), None)
     res = f"{final['code']} {final['reason']}" if final else "no final response in trace"
     if mask:
-        fr, to = mask_num(fr), mask_num(to)
+        fr, to = mask_text(fr), mask_text(to)
     return fr, to, res
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="+")
     ap.add_argument("-o", "--out", default="trace_out")
-    ap.add_argument("--mask", action="store_true", help="mask phone numbers & IP octets in report")
+    ap.add_argument("--mask", action="store_true", help="mask phone numbers & IPv4 octets in report, ladders and calls.json")
     ap.add_argument("--call", help="only calls whose Call-ID contains this")
     ap.add_argument("--match", action="append", default=[], help="only calls where any header contains this text (ANI, DN, GUID); repeatable")
     ap.add_argument("--name", action="append", default=[], help="IP=Name label, e.g. 10.1.1.1=CUBE")
@@ -896,6 +921,7 @@ def main():
     ap.add_argument("--max-img", type=int, default=40, help="max calls to draw as SVG/PNG (calls with failures first)")
     a = ap.parse_args()
     names = dict(n.split("=", 1) for n in a.name)
+    show = mask_text if a.mask else str             # everything written to the report goes through this
     msgs, udp = [], []
     have_pcap = False
     for p in a.files:
@@ -946,7 +972,7 @@ def main():
     if ka:
         karep.append("\n## Keepalive / registration (OPTIONS, REGISTER, SUBSCRIBE)\n\n| Method | From | To | Results |\n|---|---|---|---|")
         for (meth, src, dst), res in ka.items():
-            sd = (mask_ip(src), mask_ip(dst)) if a.mask else (src, dst)
+            sd = (show(src), show(dst))
             bad = any(k != "200" and k != "202" for k in res)
             karep.append(f"| {meth} | {sd[0]} | {sd[1]} | " + ", ".join(f"{k} x{v}" for k, v in res.items()) + (" **<- check**" if bad else "") + " |")
     if PINGS:
@@ -958,7 +984,7 @@ def main():
         for (name, peer), res in sorted(agg.items(), key=lambda x: ("transport" not in "".join(x[1]), x[0])):
             down = any("transport" in k or k in ("408", "503") for k in res)
             note = "**DOWN / unreachable**" if down else ("up (non-200 reply still counts as alive)" if "200" not in res else "up")
-            pp = mask_ip(peer) if a.mask else peer
+            pp = show(peer)
             karep.append(f"| {name} | {pp} | " + ", ".join(f"{k} x{v}" for k, v in res.items()) + f" | {note} |")
     def draw(ms, mk, stem, title):
         """write <stem>.svg (+ .png when cairosvg is installed); return list of written file names"""
@@ -984,12 +1010,12 @@ def main():
         mk = allmarks[cid]
         fr, to, res = summary_row(cid, ms, a.mask)
         nerr = sum(1 for s, _ in fnd if s == "ERR"); nw = sum(1 for s, _ in fnd if s == "WARN")
-        rep.append(f"| {i} | `{cid[:28]}` | {fr} | {to} | {res} | {len(ms)} | {nerr} ERR / {nw} WARN |")
-        d = [f"\n## Call {i}: `{cid}`\n"]
+        rep.append(f"| {i} | `{show(cid)[:28]}` | {fr} | {to} | {res} | {len(ms)} | {nerr} ERR / {nw} WARN |")
+        d = [f"\n## Call {i}: `{show(cid)}`\n"]
         if cid in links:
-            d.append(f"Linked legs (Cisco-Guid/Session-ID): " + ", ".join(f"`{x}`" for x in links[cid]) + "\n")
-        d.append("### Findings\n" + ("\n".join(f"- **{s}** {mask_num(t) if a.mask else t}" for s, t in fnd) or "- No anomaly detected by automatic checks.") + "\n")
-        imgs = draw(ms, mk, f"ladder_call{i}", f"Call {i}: {cid[:60]}") if cid in to_draw else []
+            d.append(f"Linked legs (Cisco-Guid/Session-ID): " + ", ".join(f"`{show(x)}`" for x in links[cid]) + "\n")
+        d.append("### Findings\n" + ("\n".join(f"- **{s}** {show(t)}" for s, t in fnd) or "- No anomaly detected by automatic checks.") + "\n")
+        imgs = draw(ms, mk, f"ladder_call{i}", f"Call {i}: {show(cid)[:60]}") if cid in to_draw else []
         d.append("### Ladder\n" + (f"![ladder call {i}]({imgs[-1]})\n\n" if imgs else "") +
                  "```mermaid\n" + mermaid(ms, names, a.mask, mk) + "\n```\n")
         if mk:
@@ -1000,11 +1026,9 @@ def main():
                 sev, label = mk[id(m)]
                 raw = m["raw"].split("\n")
                 body = "\n".join(raw[:40]) + (f"\n... ({len(raw) - 40} more lines)" if len(raw) > 40 else "")
-                if a.mask:
-                    body = mask_ip(mask_num(body))
-                d.append(f"**{'FAIL' if sev == 'red' else 'NOTE'}: {mask_num(label) if a.mask else label}**  \n"
-                         f"Sumber: `{m.get('log_ref') or '-'}`" + (f"  \nBaris log: `{m['log_hdr']}`" if m.get("log_hdr") else "") +
-                         f"\n```\n{body}\n```\n")
+                d.append(f"**{'FAIL' if sev == 'red' else 'NOTE'}: {show(label)}**  \n"
+                         f"Sumber: `{m.get('log_ref') or '-'}`" + (f"  \nBaris log: `{show(m['log_hdr'])}`" if m.get("log_hdr") else "") +
+                         f"\n```\n{show(body)}\n```\n")
                 evidence_rows.append({"call": i, "call_id": cid, "severity": sev, "label": label, "time_s": m["ts"],
                                       "src": m["src"], "dst": m["dst"], "message": m["method"] or f"{m['code']} {m['reason']}",
                                       "log_ref": m.get("log_ref"), "log_hdr": m.get("log_hdr"), "raw": m["raw"], "ladder": imgs[-1] if imgs else None})
@@ -1022,20 +1046,21 @@ def main():
             merged = sorted([m for c in grp if c in calls for m in calls[c]], key=lambda x: x["ts"] or 0)
             mmk = {id(merged[j]): v for j, v in failure_marks(merged).items()}
             n_e2e = sum(1 for x in rep if x.startswith("\n## End-to-end")) + 1
-            imgs = draw(merged, mmk, f"ladder_e2e{n_e2e}", "End-to-end: " + ", ".join(c[:16] for c in sorted(grp)))
-            rep.append("\n## End-to-end ladder (linked legs: " + ", ".join(f"`{c[:20]}`" for c in sorted(grp)) + ")\n")
+            imgs = draw(merged, mmk, f"ladder_e2e{n_e2e}", "End-to-end: " + ", ".join(show(c)[:16] for c in sorted(grp)))
+            rep.append("\n## End-to-end ladder (linked legs: " + ", ".join(f"`{show(c)[:20]}`" for c in sorted(grp)) + ")\n")
             if imgs:
                 rep.append(f"![end-to-end ladder]({imgs[-1]})\n")
             rep.append("```mermaid\n" + mermaid(merged, names, a.mask, mmk) + "\n```")
     if rtp:
         rep.append("\n## RTP streams\n\n| Src | Dst | PT | Pkts | Dur s | Loss % | Mean jitter ms | Max jitter ms | Max gap ms |\n|---|---|---|---|---|---|---|---|---|")
         for r in rtp:
-            s, d = (mask_ip(r["src"]), mask_ip(r["dst"])) if a.mask else (r["src"], r["dst"])
+            s, d = show(r["src"]), show(r["dst"])
             rep.append(f"| {s} | {d} | {r['pt']} | {r['packets']} | {r['duration_s']} | {r['loss_pct']} | {r['mean_jitter_ms']} | {r['max_jitter_ms']} | {r['max_delta_ms']} |")
     with open(os.path.join(a.out, "report.md"), "w") as fh:
         fh.write("\n".join(rep + detail) + "\n")
     with open(os.path.join(a.out, "calls.json"), "w") as fh:
-        json.dump({"calls": js, "rtp": rtp, "evidence": evidence_rows}, fh, indent=1, default=str)
+        data = {"calls": js, "rtp": rtp, "evidence": evidence_rows}
+        json.dump(mask_deep(data) if a.mask else data, fh, indent=1, default=str)
     print(f"OK: {len(msgs)} SIP msgs, {len(calls)} calls -> {a.out}/report.md, {a.out}/calls.json")
 
 if __name__ == "__main__":

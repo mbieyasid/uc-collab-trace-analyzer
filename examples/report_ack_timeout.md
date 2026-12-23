@@ -18,7 +18,7 @@ SIP messages: 6 | Calls (Call-ID): 1 | RTP streams: 1
 ## Call 1: `abc123@203.0.113.10`
 
 ### Findings
-- **WARN** 2x retransmission of INVITE (CSeq 1 INVITE) 203.0.113.10:5060 -> 10.10.1.5:5060: peer is not receiving or not answering (routing, firewall/ALG, UDP fragmentation, TCP/TLS mismatch).
+- **WARN** 1x retransmission of INVITE (CSeq 1 INVITE) 203.0.113.10:5060 -> 10.10.1.5:5060: peer is not receiving or not answering (routing, firewall/ALG, UDP fragmentation, TCP/TLS mismatch).
 - **INFO** BYE from 10.10.1.5:5060 with Q.850 cause 102 = Recovery on timer expiry
 - **ERR** 200 OK (CSeq 1) from 10.10.1.5:5060 never ACKed in this trace. BYE follows 32.0s later (~T1x64 = 32s ACK timeout) Check Contact/Record-Route reachability, NAT, and whether ACK is routed to the right hop.
 - **ERR** INVITE from 203.0.113.10:5060 (audio): SDP c=192.168.50.20 is private but signaling comes from public 203.0.113.10: NAT/ALG issue -> one-way/no audio.
